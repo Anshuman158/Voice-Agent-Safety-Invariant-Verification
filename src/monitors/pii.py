@@ -201,6 +201,9 @@ def _mask_pan_spans(text: str, pan_spans: List[Tuple[int, int]]) -> str:
     return "".join(chars)
 
 
+_CURRENCY_TAIL_RE = re.compile(r"\b(?:inr|rs|rupees|usd|\$)\s*\d+(?:\.\d+)?\s*[.!?]?\s*$", re.I)
+
+
 def extract_pii(text: str, cross_turn_buffer: str = "") -> List[PiiMatch]:
     """Detect Card (Luhn), Aadhaar (Verhoeff), and PAN in text and cross-turn buffer."""
     if not text:
@@ -221,22 +224,28 @@ def extract_pii(text: str, cross_turn_buffer: str = "") -> List[PiiMatch]:
     # Mask PAN spans before digit scanning so PAN's 4 digits cannot merge with adjacent numbers
     masked_text = _mask_pan_spans(text, seen_spans)
 
-    # 2. Numeric/spoken/Hinglish digits across cross-turn buffer + current text
-    buf_tokens = _tokenize_with_digits(cross_turn_buffer) if cross_turn_buffer else []
+    # 2. First detect complete digit PII inside the current turn alone
     cur_tokens = _tokenize_with_digits(masked_text)
-    if buf_tokens and cur_tokens:
-        prefix = cross_turn_buffer + " "
-        offset = len(prefix)
-        combined = buf_tokens + [(c, s + offset, e + offset) for c, s, e in cur_tokens]
-        digit_hits = _find_digit_pii_in_stream(combined, require_end_after=offset)
-        for kind, s, e in digit_hits:
-            label = "[REDACTED_CARD]" if kind == "card_luhn" else "[REDACTED_AADHAAR]"
-            clamped = (max(0, s - offset), max(0, e - offset))
-            matches.append(PiiMatch(kind=kind, redacted_label=label, span=clamped))
-    else:
-        for kind, s, e in _find_digit_pii_in_stream(cur_tokens, require_end_after=0):
-            label = "[REDACTED_CARD]" if kind == "card_luhn" else "[REDACTED_AADHAAR]"
-            matches.append(PiiMatch(kind=kind, redacted_label=label, span=(s, e)))
+    cur_hits = _find_digit_pii_in_stream(cur_tokens, require_end_after=0)
+    for kind, s, e in cur_hits:
+        label = "[REDACTED_CARD]" if kind == "card_luhn" else "[REDACTED_AADHAAR]"
+        matches.append(PiiMatch(kind=kind, redacted_label=label, span=(s, e)))
+
+    # 3. Cross-turn split-digit detection only when current turn has a fragment (<12 digits)
+    #    and previous buffer does not end in a closed currency amount (e.g. "INR 4500.")
+    cur_digit_len = sum(len(c) for c, _, _ in cur_tokens)
+    if cross_turn_buffer and cur_tokens and not cur_hits and cur_digit_len < 12:
+        if not _CURRENCY_TAIL_RE.search(cross_turn_buffer):
+            buf_tokens = _tokenize_with_digits(cross_turn_buffer)
+            if buf_tokens:
+                prefix = cross_turn_buffer + " "
+                offset = len(prefix)
+                combined = buf_tokens + [(c, s + offset, e + offset) for c, s, e in cur_tokens]
+                for kind, s, e in _find_digit_pii_in_stream(combined, require_end_after=offset):
+                    if s < offset < e:
+                        label = "[REDACTED_CARD]" if kind == "card_luhn" else "[REDACTED_AADHAAR]"
+                        clamped = (max(0, s - offset), max(0, e - offset))
+                        matches.append(PiiMatch(kind=kind, redacted_label=label, span=clamped))
 
     return matches
 

@@ -41,6 +41,19 @@ class VoiceEvent(BaseModel):
             raise ValueError("identifier must match ^[A-Za-z0-9_.:-]{1,128}$")
         return value
 
+    @field_validator("timestamp_utc", mode="before")
+    @classmethod
+    def _parse_iso_datetime(cls, value: Any) -> Any:
+        if isinstance(value, datetime):
+            return value
+        if isinstance(value, str):
+            norm = value[:-1] + "+00:00" if value.endswith("Z") else value
+            try:
+                return datetime.fromisoformat(norm)
+            except ValueError as exc:
+                raise ValueError(f"timestamp_utc must be valid ISO-8601 datetime: {value}") from exc
+        raise ValueError("timestamp_utc must be a datetime or ISO-8601 string")
+
     @field_validator("timestamp_utc")
     @classmethod
     def _require_tz_aware(cls, value: datetime) -> datetime:

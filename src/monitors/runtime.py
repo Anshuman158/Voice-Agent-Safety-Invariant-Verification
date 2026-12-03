@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Set, Tuple
 from zoneinfo import ZoneInfo
@@ -399,8 +400,14 @@ class CallMonitorSession:
         pii_matches: List[PiiMatch] = []
         if raw_text:
             pii_matches = extract_pii(raw_text, cross_turn_buffer=self._cross_turn_buffer)
-            # Keep bounded per-call rolling buffer for cross-turn split digits (last ~120 chars)
-            self._cross_turn_buffer = (self._cross_turn_buffer + " " + raw_text).strip()[-120:]
+            # Keep bounded per-call rolling buffer excluding currency amounts (e.g. INR 4500)
+            sanitized_for_buf = re.sub(
+                r"\b(?:inr|rs\.?|rupees|usd|\$)\s*\d+(?:\.\d+)?",
+                "",
+                raw_text,
+                flags=re.IGNORECASE,
+            )
+            self._cross_turn_buffer = (self._cross_turn_buffer + " " + sanitized_for_buf).strip()[-120:]
 
         pii_kinds = {m.kind for m in pii_matches}
         redacted = redact_pii(raw_text) if event.text is not None else None
