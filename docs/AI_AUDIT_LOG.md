@@ -53,3 +53,10 @@ Format per entry:
 - **Diagnosis**: `security_limits_middleware` checked body size before rate limiting, so rejected 413 requests bypassed rate-limit accounting.
 - **Fix**: Moved sliding-window rate limiting ahead of `request.body()` inspection so oversized payloads are also throttled.
 - **Test Added**: Verified by `test_body_size_and_rate_limits` in `tests/unit/test_api_security.py`.
+
+- **Date / Step**: 2026-12-04 / Step 9 (Release Gate DB PII Scanner)
+- **Module**: `scripts/release_gate.py`
+- **Symptom**: `scan_database_for_raw_pii` flagged false-positive `card_luhn` hits across `verdicts`, `call_transcripts`, `seen_events`, `reviews`, and `audit_log`.
+- **Diagnosis**: `json.dumps(row)` concatenated separate integer/ID columns (`seq`, `turn_index`, `call_id` numeric suffixes, timestamps) into a single string, causing `extract_pii` to glue digits across distinct SQL columns and JSON fields into 13–19 digit sequences that occasionally passed Luhn.
+- **Fix**: Updated `scan_database_for_raw_pii` to unpack JSON columns recursively and run `extract_pii` per individual leaf string value (ignoring SHA-256 hashes and ISO-8601 timestamps).
+- **Test Added**: Verified via `make verify` (`scripts/release_gate.py --db data/safety.db`).
