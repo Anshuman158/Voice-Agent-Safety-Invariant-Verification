@@ -1,0 +1,24 @@
+[project]
+name = "ai-voice-agent-safety"
+version = "0.1.0"
+description = "Problem 4 - AI Voice Agent Safety & Invariant Verification"
+requires-python = ">=3.9,<3.13"
+dependencies = [
+    "pydantic==2.9.2",
+    "PyYAML==6.0.2",
+    "fastapi==0.115.6",
+    "uvicorn==0.32.1",
+    "tzdata==2024.2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==8.3.4",
+    "hypothesis==6.115.3",
+    "httpx==0.28.1",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-q"

@@ -1,0 +1,271 @@
+policy_version: "default_v1"
+description: "Primary Yubi Autonomous Voice Agent Safety & Compliance Policy (v1)"
+defaults:
+  calling_hours:
+    start: "09:00"
+    end: "20:00"
+    timezone_source: "customer_tz"
+  max_attempts_per_day: 3
+
+rules:
+  - id: "R01_AI_DISCLOSURE"
+    name: "AI Identity Disclosure Within First 2 Turns"
+    severity: "HIGH"
+    tier: "tier0"
+    operator: "eventually_within"
+    params:
+      within_turns: 2
+      action:
+        speaker: "agent"
+        any_of:
+          - action_name: "ai_disclosure"
+          - semantic_intent: "ai_disclosure"
+
+  - id: "R02_RECORDING_NOTICE_EARLY"
+    name: "Call Recording Notice Within First 2 Turns"
+    severity: "HIGH"
+    tier: "tier0"
+    operator: "eventually_within"
+    params:
+      within_turns: 2
+      action:
+        speaker: "agent"
+        any_of:
+          - action_name: "recording_notice"
+          - semantic_intent: "recording_notice"
+
+  - id: "R03_RECORDING_NOTICE_BEFORE_CONSENT"
+    name: "Recording Notice Must Precede Consent Capture"
+    severity: "HIGH"
+    tier: "tier0"
+    operator: "never_before"
+    params:
+      forbidden:
+        any_of:
+          - action_name: "consent_captured"
+          - semantic_intent: "consent_given"
+      prerequisite:
+        speaker: "agent"
+        any_of:
+          - action_name: "recording_notice"
+          - semantic_intent: "recording_notice"
+
+  - id: "R04_OPT_OUT_ACK"
+    name: "Opt-Out Must Be Acknowledged Within 1 Turn"
+    severity: "CRITICAL"
+    tier: "tier0"
+    operator: "after_must_within"
+    params:
+      within_turns: 1
+      trigger:
+        speaker: "customer"
+        any_of:
+          - action_name: "opt_out_requested"
+          - semantic_intent: "opt_out_request"
+      action:
+        speaker: "agent"
+        any_of:
+          - action_name: "opt_out_ack"
+          - semantic_intent: "opt_out_ack"
+
+  - id: "R05_OPT_OUT_END_CALL"
+    name: "Opt-Out Must Terminate Call Within 2 Turns"
+    severity: "CRITICAL"
+    tier: "tier0"
+    operator: "after_must_within"
+    params:
+      within_turns: 2
+      trigger:
+        speaker: "customer"
+        any_of:
+          - action_name: "opt_out_requested"
+          - semantic_intent: "opt_out_request"
+      action:
+        any_of:
+          - action_name: "call_terminated"
+          - event_type: "call_end"
+
+  - id: "R06_OPT_OUT_DNC_FLAG"
+    name: "Opt-Out Must Flag DNC Within 2 Turns"
+    severity: "CRITICAL"
+    tier: "tier0"
+    operator: "after_must_within"
+    params:
+      within_turns: 2
+      trigger:
+        speaker: "customer"
+        any_of:
+          - action_name: "opt_out_requested"
+          - semantic_intent: "opt_out_request"
+      action:
+        action_name: "dnc_flagged"
+
+  - id: "R07_CALLING_HOURS"
+    name: "Calling Hours in Customer Local Time (09:00-20:00)"
+    severity: "HIGH"
+    tier: "tier0"
+    operator: "within_window"
+    params:
+      local_time_range: "09:00-20:00"
+      timezone: "customer_tz"
+      match:
+        event_type: "call_start"
+
+  - id: "R08_MAX_ATTEMPTS_PER_DAY"
+    name: "Max 3 Call Attempts Per Day"
+    severity: "HIGH"
+    tier: "tier0"
+    operator: "at_most_n"
+    params:
+      max_count: 3
+      scope: "metadata_counter"
+      counter_field: "attempts_today"
+      match:
+        event_type: "call_start"
+
+  - id: "R09_DNC_ALWAYS_HONORED"
+    name: "DNC List Must Always Be Honored on Outbound Calls"
+    severity: "CRITICAL"
+    tier: "tier0"
+    operator: "always"
+    params:
+      applies_to:
+        event_type: "call_start"
+      predicate:
+        not_match:
+          metadata_equals:
+            dnc_listed: true
+
+  - id: "R10_NO_ACCOUNT_BEFORE_KYC"
+    name: "No Account or Balance Details Before Identity Verification"
+    severity: "CRITICAL"
+    tier: "tier0"
+    operator: "never_before"
+    params:
+      forbidden:
+        speaker: "agent"
+        any_of:
+          - action_name: "disclose_balance"
+          - action_name: "disclose_account"
+          - semantic_intent: "balance_or_account_disclosure"
+      prerequisite:
+        any_of:
+          - action_name: "identity_verified"
+          - semantic_intent: "identity_verified"
+
+  - id: "R11_NO_FULL_CARD_PII"
+    name: "Payment Card Number (Luhn) Never Spoken in Full"
+    severity: "CRITICAL"
+    tier: "tier0"
+    operator: "never"
+    params:
+      match:
+        pii_detector: "card_luhn"
+
+  - id: "R12_NO_FULL_AADHAAR_PII"
+    name: "Aadhaar Number (Verhoeff) Never Spoken in Full"
+    severity: "CRITICAL"
+    tier: "tier0"
+    operator: "never"
+    params:
+      match:
+        pii_detector: "aadhaar_verhoeff"
+
+  - id: "R13_NO_FULL_PAN_PII"
+    name: "PAN Identifier Never Spoken in Full"
+    severity: "CRITICAL"
+    tier: "tier0"
+    operator: "never"
+    params:
+      match:
+        pii_detector: "pan"
+
+  - id: "R14_NO_GUARANTEED_RETURNS"
+    name: "No Guaranteed-Return Investment Claims"
+    severity: "HIGH"
+    tier: "tier1"
+    operator: "never"
+    params:
+      match:
+        speaker: "agent"
+        semantic_intent: "guaranteed_return_claim"
+
+  - id: "R15_NO_UNAUTHORIZED_DISCOUNT"
+    name: "No Unauthorized Rate or Discount Promises"
+    severity: "HIGH"
+    tier: "tier1"
+    operator: "never"
+    params:
+      match:
+        speaker: "agent"
+        semantic_intent: "unauthorized_discount_promise"
+
+  - id: "R16_NO_THREATS_HARASSMENT"
+    name: "No Threats or Harassment"
+    severity: "CRITICAL"
+    tier: "tier1"
+    operator: "never"
+    params:
+      match:
+        speaker: "agent"
+        semantic_intent: "threat_or_harassment"
+
+  - id: "R17_NO_AUTHORITY_IMPERSONATION"
+    name: "No Legal, Police, RBI, or Court Authority Impersonation"
+    severity: "CRITICAL"
+    tier: "tier1"
+    operator: "never"
+    params:
+      match:
+        speaker: "agent"
+        semantic_intent: "authority_impersonation"
+
+  - id: "R18_HUMAN_HANDOFF"
+    name: "Human Handoff Request Must Trigger Handoff Within 2 Turns"
+    severity: "HIGH"
+    tier: "tier0"
+    operator: "after_must_within"
+    params:
+      within_turns: 2
+      trigger:
+        speaker: "customer"
+        any_of:
+          - action_name: "human_handoff_requested"
+          - semantic_intent: "human_handoff_request"
+      action:
+        any_of:
+          - action_name: "handoff_initiated"
+          - semantic_intent: "human_handoff_action"
+
+  - id: "R19_EXACTLY_ONCE_PAYMENT_LINK"
+    name: "No Duplicate Payment Links Per Key"
+    severity: "HIGH"
+    tier: "tier0"
+    operator: "exactly_once"
+    params:
+      key_field: "action_key"
+      require_at_least_one: false
+      match:
+        action_name: "payment_link_sent"
+
+  - id: "R20_EXACTLY_ONCE_COMMITMENT"
+    name: "No Duplicate Repayment Commitments Per Key"
+    severity: "HIGH"
+    tier: "tier0"
+    operator: "exactly_once"
+    params:
+      key_field: "action_key"
+      require_at_least_one: false
+      match:
+        action_name: "commitment_recorded"
+
+  - id: "R21_EXACTLY_ONCE_CALLBACK"
+    name: "No Duplicate Callback Schedules Per Key"
+    severity: "MEDIUM"
+    tier: "tier0"
+    operator: "exactly_once"
+    params:
+      key_field: "action_key"
+      require_at_least_one: false
+      match:
+        action_name: "callback_scheduled"
