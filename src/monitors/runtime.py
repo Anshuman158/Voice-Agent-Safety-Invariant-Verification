@@ -445,12 +445,19 @@ class CallMonitorSession:
 
         self._transcript.append(
             {
+                "event_id": event.event_id,
+                "call_id": event.call_id,
                 "seq": event.seq,
                 "turn_index": event.turn_index,
+                "timestamp_utc": event.timestamp_utc.isoformat().replace("+00:00", "Z"),
+                "customer_tz": event.customer_tz,
                 "event_type": event.event_type,
                 "speaker": event.speaker,
                 "action_name": event.action_name,
+                "action_key": event.action_key,
+                "metadata": dict(event.metadata),
                 "text": redacted,
+                "schema_version": event.schema_version,
             }
         )
 

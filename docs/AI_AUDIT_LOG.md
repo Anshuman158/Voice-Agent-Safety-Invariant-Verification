@@ -46,3 +46,10 @@ Format per entry:
 - **Diagnosis**: `CallMonitorSession._cross_turn_buffer` appended raw text verbatim across multiple turns, retaining `"4500"` from `"INR 4500."` two turns prior so it concatenated with the split 6+6 Aadhaar digits.
 - **Fix**: Strip explicit currency-prefixed amounts (`INR`/`Rs`/`USD`/`$`) before updating `_cross_turn_buffer` in `CallMonitorSession.step()`.
 - **Test Added**: Covered by `test_metamorphic_variants_preserve_verdicts[split_turns]` in `tests/adversarial/test_adversarial_and_eval.py`.
+
+- **Date / Step**: 2026-12-03 / Step 7 (API Security Middleware)
+- **Module**: `src/api/app.py`
+- **Symptom**: `test_body_size_and_rate_limits` returned 200 instead of 429 on the 4th request when the 1st request had failed with `413`.
+- **Diagnosis**: `security_limits_middleware` checked body size before rate limiting, so rejected 413 requests bypassed rate-limit accounting.
+- **Fix**: Moved sliding-window rate limiting ahead of `request.body()` inspection so oversized payloads are also throttled.
+- **Test Added**: Verified by `test_body_size_and_rate_limits` in `tests/unit/test_api_security.py`.

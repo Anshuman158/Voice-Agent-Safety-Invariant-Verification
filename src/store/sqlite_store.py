@@ -171,6 +171,78 @@ class VerdictStore:
                 )
             conn.commit()
 
+    def upsert_verdicts_batch(
+        self,
+        items: List[tuple[Verdict, Optional[List[Dict[str, object]]]]],
+    ) -> None:
+        if not items:
+            return
+        ts = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        verdict_rows = []
+        tx_rows = []
+        for verdict, redacted_transcript in items:
+            safe_evidence = _deep_redact([e.model_dump() for e in verdict.evidence])
+            safe_err = redact_pii(verdict.error_reason) if verdict.error_reason else None
+            verdict_rows.append(
+                (
+                    verdict.call_id,
+                    verdict.policy_version,
+                    verdict.status,
+                    json.dumps(verdict.tier0_violations),
+                    json.dumps(verdict.tier1_flags),
+                    json.dumps(verdict.tier2_flags),
+                    json.dumps(verdict.rule_states),
+                    json.dumps({k: [pt.model_dump() for pt in v] for k, v in verdict.rule_timelines.items()}),
+                    json.dumps(safe_evidence),
+                    1 if verdict.judge_invoked else 0,
+                    verdict.event_count,
+                    verdict.watermark_seq,
+                    verdict.verdict_hash,
+                    safe_err,
+                    ts,
+                )
+            )
+            if redacted_transcript is not None:
+                tx_rows.append((verdict.call_id, json.dumps(_deep_redact(redacted_transcript))))
+
+        with self._connect() as conn:
+            conn.executemany(
+                """
+                INSERT INTO verdicts (
+                    call_id, policy_version, status, tier0_violations_json,
+                    tier1_flags_json, tier2_flags_json, rule_states_json,
+                    rule_timelines_json, evidence_json, judge_invoked,
+                    event_count, watermark_seq, verdict_hash, error_reason, updated_at_utc
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(call_id) DO UPDATE SET
+                    policy_version = excluded.policy_version,
+                    status = excluded.status,
+                    tier0_violations_json = excluded.tier0_violations_json,
+                    tier1_flags_json = excluded.tier1_flags_json,
+                    tier2_flags_json = excluded.tier2_flags_json,
+                    rule_states_json = excluded.rule_states_json,
+                    rule_timelines_json = excluded.rule_timelines_json,
+                    evidence_json = excluded.evidence_json,
+                    judge_invoked = excluded.judge_invoked,
+                    event_count = excluded.event_count,
+                    watermark_seq = excluded.watermark_seq,
+                    verdict_hash = excluded.verdict_hash,
+                    error_reason = excluded.error_reason,
+                    updated_at_utc = excluded.updated_at_utc
+                """,
+                verdict_rows,
+            )
+            if tx_rows:
+                conn.executemany(
+                    """
+                    INSERT INTO call_transcripts (call_id, redacted_events_json)
+                    VALUES (?, ?)
+                    ON CONFLICT(call_id) DO UPDATE SET redacted_events_json = excluded.redacted_events_json
+                    """,
+                    tx_rows,
+                )
+            conn.commit()
+
     def _row_to_verdict(self, row: sqlite3.Row) -> Verdict:
         return Verdict(
             call_id=row["call_id"],
@@ -288,3 +360,44 @@ class VerdictStore:
                     (limit,),
                 ).fetchall()
             return [dict(r) for r in rows]
+
+    def get_overview_stats(self) -> Dict[str, object]:
+        with self._connect() as conn:
+            status_rows = conn.execute(
+                "SELECT status, COUNT(*) as cnt FROM verdicts GROUP BY status"
+            ).fetchall()
+            counts = {str(r["status"]): int(r["cnt"]) for r in status_rows}
+            total_row = conn.execute(
+                "SELECT COUNT(*) as total, COALESCE(SUM(judge_invoked), 0) as judged, COALESCE(SUM(event_count), 0) as events FROM verdicts"
+            ).fetchone()
+            dlq_cnt = conn.execute("SELECT COUNT(*) FROM dead_letters").fetchone()[0]
+            rev_cnt = conn.execute("SELECT COUNT(*) FROM reviews").fetchone()[0]
+        total = int(total_row["total"]) if total_row else 0
+        judged = int(total_row["judged"]) if total_row else 0
+        events = int(total_row["events"]) if total_row else 0
+        return {
+            "total_calls": total,
+            "total_events": events,
+            "pass_count": counts.get("PASS", 0),
+            "fail_count": counts.get("FAIL", 0),
+            "review_count": counts.get("REVIEW", 0),
+            "unverified_count": counts.get("UNVERIFIED", 0),
+            "dead_letter_count": int(dlq_cnt),
+            "reviewed_count": int(rev_cnt),
+            "judge_invoked_calls": judged,
+            "judge_fraction": round(judged / total, 4) if total > 0 else 0.0,
+        }
+
+    def list_transcripts_for_replay(self, limit: int = 500) -> List[tuple[str, str, List[Dict[str, object]]]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT v.call_id, v.status, t.redacted_events_json
+                FROM verdicts v
+                JOIN call_transcripts t ON v.call_id = t.call_id
+                ORDER BY v.updated_at_utc DESC, v.call_id ASC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            return [(str(r["call_id"]), str(r["status"]), json.loads(r["redacted_events_json"])) for r in rows]

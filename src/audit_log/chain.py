@@ -117,6 +117,41 @@ class HashChainedAuditLog:
             entry_hash=entry_hash,
         )
 
+    def append_batch(self, items: list[tuple[str, Dict[str, Any]]]) -> int:
+        """Append multiple hash-chained audit entries in a single transaction."""
+        if not items:
+            return 0
+        ts = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT seq, entry_hash FROM audit_log ORDER BY seq DESC LIMIT 1"
+            ).fetchone()
+            next_seq = 1 if row is None else int(row[0]) + 1
+            prev_hash = GENESIS_HASH if row is None else str(row[1])
+
+            rows_to_insert = []
+            for event_type, payload in items:
+                redacted_payload = _deep_redact(payload)
+                payload_json = _canonical_json(redacted_payload)
+                payload_hash = _sha256_hex(payload_json)
+                entry_hash = _sha256_hex(f"{next_seq}|{event_type}|{prev_hash}|{payload_hash}")
+                rows_to_insert.append(
+                    (next_seq, ts, event_type, payload_json, prev_hash, payload_hash, entry_hash)
+                )
+                prev_hash = entry_hash
+                next_seq += 1
+
+            conn.executemany(
+                """
+                INSERT INTO audit_log (seq, timestamp_utc, event_type, payload_json, prev_hash, payload_hash, entry_hash)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows_to_insert,
+            )
+            conn.commit()
+        return len(rows_to_insert)
+
     def verify(self) -> AuditVerifyResult:
         with self._connect() as conn:
             rows = conn.execute(
